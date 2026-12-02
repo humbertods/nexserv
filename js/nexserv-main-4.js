@@ -991,36 +991,25 @@
     return head + _owStaffBlock(staffList, 'h');
   }
 
-  // SEMANA: un acordeón por cada semana del mes en curso → días → staff
-  function _owRenderSemanas(recs, now) {
-    const m = {};
-    recs.forEach(r => {
-      const w = _owSemanaDelMes(r.d);
-      if (!m[w]) m[w] = { w: w, recs: [] };
-      m[w].recs.push(r);
-    });
-    const semanas = Object.values(m).sort((a, b) => b.w - a.w);
-    let html = '<div class="section-title" style="margin-top:4px;">' + _OW_MESES[now.getMonth()] + ' · por semana</div>';
-    html += semanas.map((sm) => {
-      const id = 'w' + sm.w;
-      const dias = _owGroupDias(sm.recs);
-      const total = sm.recs.reduce((s, r) => s + r.valor, 0);
-      const comm = sm.recs.reduce((s, r) => s + r.comision, 0);
-      const nStaff = new Set(sm.recs.map(r => r.staff)).size;
-      const fechas = sm.recs.map(r => r.d).sort((a, b) => a - b);
-      const rango = fechas.length ? (String(fechas[0].getDate()).padStart(2, '0') + '–' + String(fechas[fechas.length - 1].getDate()).padStart(2, '0')) : '';
-      return '<div style="margin-top:6px;">' +
+  // SEMANA: un único bloque del período operativo → días → staff.
+  function _owRenderSemanas(recs, period) {
+    const dias = _owGroupDias(recs);
+    const total = recs.reduce((s, r) => s + r.valor, 0);
+    const comm = recs.reduce((s, r) => s + r.comision, 0);
+    const nStaff = new Set(recs.map(r => r.staff)).size;
+    const id = 'operativa' + String(period.number || 'actual');
+    const label = period.label || ('Semana ' + period.number);
+    return '<div class="section-title" style="margin-top:4px;">Período operativo</div>' +
+      '<div style="margin-top:6px;">' +
         '<div onclick="owToggle(\'' + id + '\')" style="background:var(--bg-card);border-radius:14px;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;cursor:pointer;box-shadow:var(--shadow-card);">' +
-          '<div><div style="font-size:16px;font-weight:800;">Semana ' + sm.w + '</div>' +
-          '<div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">' + (rango ? rango + ' · ' : '') + nStaff + ' staff · ' + sm.recs.length + ' servicios</div></div>' +
+          '<div><div style="font-size:16px;font-weight:800;">' + label + '</div>' +
+          '<div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">' + nStaff + ' staff · ' + recs.length + ' servicios</div></div>' +
           '<div style="display:flex;align-items:center;gap:8px;"><div><div style="font-size:16px;font-weight:800;color:var(--ink);text-align:right;">$' + total.toFixed(0) + '</div>' +
           '<div style="font-size:10px;color:var(--danger);text-align:right;">Com. $' + comm.toFixed(1) + '</div></div>' +
           '<div id="owarw-' + id + '" style="color:var(--ink-faint);font-size:11px;">▼</div></div>' +
         '</div>' +
         '<div id="owblk-' + id + '" style="display:none;padding:0 2px;">' + _owDiaBlock(dias, id) + '</div>' +
       '</div>';
-    }).join('');
-    return html;
   }
 
   // MES: un acordeón por cada mes del histórico → días → staff
@@ -1078,9 +1067,14 @@
     list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--ink-faint);">Cargando...</div>';
 
     try {
-      const result = await apiGet('getHistorial', { periodo: 'todo' });
-      if (!result.success || !result.historial) {
-        list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--ink-faint);">Sin datos</div>';
+      const responses = await Promise.all([
+        apiGet('getHistorial', { periodo: 'todo' }),
+        apiGet('getOwnerFinancialSummary')
+      ]);
+      const result = responses[0];
+      const periodResult = responses[1];
+      if (!result.success || !result.historial || !periodResult || !periodResult.success || !periodResult.week) {
+        list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--danger);">Datos no disponibles: no se pudo leer historial o período operativo.</div>';
         return;
       }
 
@@ -1089,10 +1083,17 @@
       const soloProductos = result.historial.filter(h => String(h.metodoPago || '').toLowerCase() === 'producto');
 
       // Define qué entra en el período seleccionado
+      const period = periodResult.week;
+      const periodStart = _owParseFecha(period.startDMY || '');
+      const periodEnd = _owParseFecha(period.endDMY || '');
+      if (!periodStart || !periodEnd) {
+        list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--danger);">Configuración de período inválida.</div>';
+        return;
+      }
       function enScope(d) {
         if (!d) return false;
         if (_ownerRptPeriod === 'hoy') return d.toDateString() === now.toDateString();
-        if (_ownerRptPeriod === 'semana') return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+        if (_ownerRptPeriod === 'semana') return d >= periodStart && d <= periodEnd;
         return true; // mes => todo el histórico (agrupado por mes)
       }
 
@@ -1124,7 +1125,9 @@
       const totalComm = recs.reduce((s, r) => s + r.comision, 0);
       const totalProd = prodScope.reduce((s, p) => s + Number(p.precio || 0), 0);
       document.getElementById('ownerRptServicios').textContent = recs.length;
-      document.getElementById('ownerRptTotal').textContent = '$' + (totalServ + totalProd).toFixed(0);
+      // Servicios y productos son contadores distintos: productos no son
+      // servicios ni generan comisión y se muestran en su bloque separado.
+      document.getElementById('ownerRptTotal').textContent = '$' + totalServ.toFixed(0);
       document.getElementById('ownerRptComm').textContent = '$' + totalComm.toFixed(0);
       document.getElementById('ownerRptCount').textContent = recs.length;
 
@@ -1135,7 +1138,7 @@
 
       let html = '';
       if (_ownerRptPeriod === 'hoy') html = _owRenderHoy(recs, now);
-      else if (_ownerRptPeriod === 'semana') html = _owRenderSemanas(recs, now);
+      else if (_ownerRptPeriod === 'semana') html = _owRenderSemanas(recs, period);
       else html = _owRenderMeses(recs);
 
       if (prodScope.length) html += _owRenderProductos(prodScope, totalProd);
