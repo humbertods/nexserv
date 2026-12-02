@@ -1082,7 +1082,6 @@
       const soloServicios = result.historial.filter(h => String(h.metodoPago || '').toLowerCase() !== 'producto');
       const soloProductos = result.historial.filter(h => String(h.metodoPago || '').toLowerCase() === 'producto');
 
-      // Define qué entra en el período seleccionado
       const period = periodResult.week;
       const periodStart = _owParseFecha(period.startDMY || '');
       const periodEnd = _owParseFecha(period.endDMY || '');
@@ -1090,6 +1089,8 @@
         list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--danger);">Configuración de período inválida.</div>';
         return;
       }
+
+      // Define qué entra en el período seleccionado
       function enScope(d) {
         if (!d) return false;
         if (_ownerRptPeriod === 'hoy') return d.toDateString() === now.toDateString();
@@ -1125,8 +1126,7 @@
       const totalComm = recs.reduce((s, r) => s + r.comision, 0);
       const totalProd = prodScope.reduce((s, p) => s + Number(p.precio || 0), 0);
       document.getElementById('ownerRptServicios').textContent = recs.length;
-      // Servicios y productos son contadores distintos: productos no son
-      // servicios ni generan comisión y se muestran en su bloque separado.
+      // Productos se muestran aparte: no son servicios ni generan comisión.
       document.getElementById('ownerRptTotal').textContent = '$' + totalServ.toFixed(0);
       document.getElementById('ownerRptComm').textContent = '$' + totalComm.toFixed(0);
       document.getElementById('ownerRptCount').textContent = recs.length;
