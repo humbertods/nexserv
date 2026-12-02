@@ -3910,11 +3910,17 @@
           name: c.chica,
           area: c.area,
           comm: c.porcentaje || '30%',
-          acumulado: Number(c.comision) || 0,
+          generado: Number(c.comision) || 0,
+          pagado: Number(c.pagado) || 0,
+          acumulado: Number(c.pendiente) || 0,
+          pendiente: Number(c.pendiente) || 0,
           servicios: Number(c.servicios) || 0,
           facturado: Number(c.facturado) || 0,
-          paid: false,
-          dias: []
+          paid: c.semanaPagada === true,
+          dias: Array.isArray(c.dias) ? c.dias : [],
+          periodStart: String(c.periodStart || (window._ownerSemanaActual && window._ownerSemanaActual.start) || ''),
+          periodEnd: String(c.periodEnd || (window._ownerSemanaActual && window._ownerSemanaActual.end) || ''),
+          paymentKey: c.paymentKey || ('PAGO_COMISION|' + String(c.chica || '') + '|' + String(c.periodStart || '') + '|' + String(c.periodEnd || ''))
         }));
       }
     } catch (err) { console.error('Error comisiones:', err); }
@@ -3995,7 +4001,7 @@
     window._payingIdx = idx;
     document.getElementById('payIndTitle').textContent = 'Pagar a ' + p.name;
     document.getElementById('payIndAmount').textContent = '$' + p.acumulado.toFixed(2);
-    document.getElementById('payIndDetail').textContent = p.comm + ' sobre $' + p.facturado + ' · ' + p.servicios + ' servicios';
+    document.getElementById('payIndDetail').textContent = p.comm + ' sobre $' + p.facturado + ' · ' + p.servicios + ' servicios · generado $' + Number(p.generado || 0).toFixed(2) + ' · pagado $' + Number(p.pagado || 0).toFixed(2);
     document.getElementById('payIndDays').innerHTML = p.dias && p.dias.length > 0 
       ? p.dias.map(d => '<div style="display: flex; justify-content: space-between;"><span>' + d.dia + ' <span style="color: var(--ink-faint);">(' + d.serv + ' serv.)</span></span><span style="font-weight: 700;">$' + d.total.toFixed(2) + '</span></div>').join('')
       : '<div style="color: var(--ink-faint); font-size: 12px;">Desglose por día disponible en próxima versión</div>';
@@ -4007,14 +4013,31 @@
     const staffData = window._payStaffData || PAY_STAFF;
     const p = staffData[idx];
     
+    if (!(Number(p.pendiente) > 0)) {
+      alert('No hay saldo pendiente para pagar.');
+      return;
+    }
     try {
-      await apiPost('pagoIndividual', {
+      const response = await apiPost('pagoIndividual', {
         chica: p.name,
-        semana: 'Semana actual'
+        amount: Number(p.pendiente),
+        periodStart: p.periodStart,
+        periodEnd: p.periodEnd,
+        paymentKey: p.paymentKey
       });
-    } catch (err) { console.error(err); }
+      if (!response || response.success !== true) {
+        throw new Error((response && (response.error || response.message)) || 'No se registró el pago.');
+      }
+    } catch (err) {
+      console.error(err);
+      alert('No se registró el pago: ' + (err.message || 'error desconocido'));
+      return;
+    }
 
     p.paid = true;
+    p.pagado = Number(p.pagado || 0) + Number(p.pendiente || 0);
+    p.pendiente = 0;
+    p.acumulado = 0;
     closeModal();
     renderPayments();
     alert('✓ ' + p.name + ' marcada como pagada.');
