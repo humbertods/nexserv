@@ -432,37 +432,28 @@
     if (histContainer) histContainer.innerHTML = '<div style="text-align:center;padding:30px;color:var(--ink-faint);font-size:13px;">⏳ Cargando...</div>';
 
     try {
-      const now = new Date();
-      const startOfYear = new Date(now.getFullYear(), 0, 1);
-      const weekNum = Math.ceil((((now - startOfYear) / 86400000) + startOfYear.getDay() + 1) / 7);
-      document.getElementById('ownerWeekNum').textContent = weekNum;
+      // El período y su numeración vienen del mismo resumen que usa Cierre semanal.
+      // No se recalcula una semana distinta en el navegador.
 
       // Cargar todo en paralelo
-      const [listaResult, histResult] = await Promise.all([
+      const [listaResult, histResult, weekResult] = await Promise.all([
         apiGet('getListaCompleta').catch(() => ({ success: false })),
-        apiGet('getHistorial', { periodo: 'hoy' }).catch(() => ({ success: false }))
+        apiGet('getHistorial', { periodo: 'hoy' }).catch(() => ({ success: false })),
+        apiGet('getOwnerFinancialSummary').catch(() => ({ success: false }))
       ]);
 
-      // Facturado / Comisiones / Neto de HOY — fuente: getHistorial(periodo:'hoy').
-      // Solo COBRADO: excluye método vacío o 'Pendiente cobro'. Incluye servicios
-      // de staff y productos; los productos no suman comisión.
-      let totalFact = 0, totalComm = 0;
-      if (histResult.success && Array.isArray(histResult.historial)) {
-        histResult.historial.forEach(h => {
-          const metL = String(h.metodoPago || '').trim().toLowerCase();
-          if (!metL || metL.indexOf('pendiente') >= 0) return;             // sin cobro real
-          if (String(h.notaAjuste || '').indexOf('[PILOTO') !== -1) return; // piloto
-          const esProducto = metL === 'producto'
-            || String(h.area || '').toLowerCase() === 'producto'
-            || /^\s*🛍/.test(String(h.servicio || ''));
-          totalFact += Number(h.precio) || 0;
-          if (!esProducto) totalComm += Number(h.comision) || 0;
-        });
+      if (!weekResult.success || !weekResult.week || !weekResult.week.label) {
+        document.getElementById('ownerWeekNum').textContent = 'No disponible';
+        _ownerMontoSet_('ownerTotalFact', 'No disponible');
+        _ownerMontoSet_('ownerComm', 'No disponible');
+        _ownerMontoSet_('ownerNeto', 'No disponible');
+      } else {
+        document.getElementById('ownerWeekNum').textContent = weekResult.week.number;
+        _ownerMontoSet_('ownerTotalFact', '$' + Number(weekResult.week.facturado || 0).toFixed(0));
+        _ownerMontoSet_('ownerComm', '$' + Number(weekResult.week.comisiones || 0).toFixed(0));
+        _ownerMontoSet_('ownerNeto', '$' + Number(weekResult.week.neto || 0).toFixed(0));
       }
-      _ownerMontoSet_('ownerTotalFact', '$' + totalFact.toFixed(0));
-      _ownerMontoSet_('ownerComm', '$' + totalComm.toFixed(0));
-      _ownerMontoSet_('ownerNeto', '$' + (totalFact - totalComm).toFixed(0));
-      document.getElementById('ownerTrend').textContent = totalFact > 0 ? '↑ En curso' : '—';
+      document.getElementById('ownerTrend').textContent = weekResult.success && weekResult.week && Number(weekResult.week.facturado) > 0 ? '↑ En curso' : '—';
 
       // TOP — clientas que vienen más de 2 veces en el mes (frecuentes)
       apiGet('getClientasFrecuentes').then(r => {
