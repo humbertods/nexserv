@@ -1067,14 +1067,19 @@
     list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--ink-faint);">Cargando...</div>';
 
     try {
-      const responses = await Promise.all([
-        apiGet('getHistorial', { periodo: 'todo' }),
-        apiGet('getOwnerFinancialSummary')
-      ]);
-      const result = responses[0];
-      const periodResult = responses[1];
+      const periodResult = await apiGet('getOwnerFinancialSummary');
+      const period = periodResult && periodResult.week;
+      if (!periodResult || !periodResult.success || !period) {
+        list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--danger);">Datos no disponibles: no se pudo leer el período operativo.</div>';
+        return;
+      }
+      const result = await apiGet('getHistorial', {
+        periodo: 'rango',
+        fechaInicio: period.startDMY,
+        fechaFin: period.endDMY
+      });
       if (!result.success || !result.historial || !periodResult || !periodResult.success || !periodResult.week) {
-        list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--danger);">Datos no disponibles: no se pudo leer historial o período operativo.</div>';
+        list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--danger);">Datos no disponibles: no se pudo leer el historial del período.</div>';
         return;
       }
 
@@ -1082,7 +1087,6 @@
       const soloServicios = result.historial.filter(h => String(h.metodoPago || '').toLowerCase() !== 'producto');
       const soloProductos = result.historial.filter(h => String(h.metodoPago || '').toLowerCase() === 'producto');
 
-      const period = periodResult.week;
       const periodStart = _owParseFecha(period.startDMY || '');
       const periodEnd = _owParseFecha(period.endDMY || '');
       if (!periodStart || !periodEnd) {
