@@ -430,30 +430,37 @@
     // Mostrar estado de carga inmediatamente
     const histContainer = document.getElementById('ownerHistorial');
     if (histContainer) histContainer.innerHTML = '<div style="text-align:center;padding:30px;color:var(--ink-faint);font-size:13px;">⏳ Cargando...</div>';
+    ['ownerTotalFact', 'ownerComm', 'ownerNeto'].forEach(function (id) {
+      _ownerMontoSet_(id, 'No disponible');
+    });
 
     try {
-      // El período y su numeración vienen del mismo resumen que usa Cierre semanal.
-      // No se recalcula una semana distinta en el navegador.
-
       // Cargar todo en paralelo
-      const [listaResult, histResult, weekResult] = await Promise.all([
+      const [listaResult, histResult] = await Promise.all([
         apiGet('getListaCompleta').catch(() => ({ success: false })),
-        apiGet('getHistorial', { periodo: 'hoy' }).catch(() => ({ success: false })),
-        apiGet('getOwnerFinancialSummary').catch(() => ({ success: false }))
+        apiGet('getHistorial', { periodo: 'hoy' }).catch(() => ({ success: false }))
       ]);
 
-      if (!weekResult.success || !weekResult.week || !weekResult.week.label) {
-        document.getElementById('ownerWeekNum').textContent = 'No disponible';
-        _ownerMontoSet_('ownerTotalFact', 'No disponible');
-        _ownerMontoSet_('ownerComm', 'No disponible');
-        _ownerMontoSet_('ownerNeto', 'No disponible');
+      if (histResult.success && Array.isArray(histResult.historial)) {
+        let totalFact = 0, totalComm = 0;
+        histResult.historial.forEach(function (h) {
+          const metL = String(h.metodoPago || '').trim().toLowerCase();
+          if (!metL || metL.indexOf('pendiente') >= 0) return;
+          if (String(h.notaAjuste || '').indexOf('[PILOTO') !== -1) return;
+          const esProducto = metL === 'producto'
+            || String(h.area || '').toLowerCase() === 'producto'
+            || /^\s*🛍/.test(String(h.servicio || ''));
+          totalFact += Number(h.precio) || 0;
+          if (!esProducto) totalComm += Number(h.comision) || 0;
+        });
+        _ownerMontoSet_('ownerTotalFact', '$' + totalFact.toFixed(2));
+        _ownerMontoSet_('ownerComm', '$' + totalComm.toFixed(2));
+        _ownerMontoSet_('ownerNeto', '$' + (totalFact - totalComm).toFixed(2));
+        document.getElementById('ownerTrend').textContent = totalFact > 0 ? '↑ En curso' : '—';
       } else {
-        document.getElementById('ownerWeekNum').textContent = weekResult.week.number;
-        _ownerMontoSet_('ownerTotalFact', '$' + Number(weekResult.week.facturado || 0).toFixed(0));
-        _ownerMontoSet_('ownerComm', '$' + Number(weekResult.week.comisiones || 0).toFixed(0));
-        _ownerMontoSet_('ownerNeto', '$' + Number(weekResult.week.neto || 0).toFixed(0));
+        document.getElementById('ownerTrend').textContent = 'Datos no disponibles';
       }
-      document.getElementById('ownerTrend').textContent = weekResult.success && weekResult.week && Number(weekResult.week.facturado) > 0 ? '↑ En curso' : '—';
+      document.getElementById('ownerTrend').textContent = histResult.success ? '↑ En curso' : 'Datos no disponibles';
 
       // TOP — clientas que vienen más de 2 veces en el mes (frecuentes)
       apiGet('getClientasFrecuentes').then(r => {
