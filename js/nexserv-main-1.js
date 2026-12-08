@@ -430,9 +430,6 @@
     // Mostrar estado de carga inmediatamente
     const histContainer = document.getElementById('ownerHistorial');
     if (histContainer) histContainer.innerHTML = '<div style="text-align:center;padding:30px;color:var(--ink-faint);font-size:13px;">⏳ Cargando...</div>';
-    ['ownerTotalFact', 'ownerComm', 'ownerNeto'].forEach(function (id) {
-      _ownerMontoSet_(id, 'No disponible');
-    });
 
     try {
       // Cargar todo en paralelo
@@ -441,26 +438,26 @@
         apiGet('getHistorial', { periodo: 'hoy' }).catch(() => ({ success: false }))
       ]);
 
+      // Facturado / Comisiones / Neto de HOY — fuente: getHistorial(periodo:'hoy').
+      // Solo COBRADO: excluye método vacío o 'Pendiente cobro'. Incluye servicios
+      // de staff y productos; los productos no suman comisión.
+      let totalFact = 0, totalComm = 0;
       if (histResult.success && Array.isArray(histResult.historial)) {
-        let totalFact = 0, totalComm = 0;
-        histResult.historial.forEach(function (h) {
+        histResult.historial.forEach(h => {
           const metL = String(h.metodoPago || '').trim().toLowerCase();
-          if (!metL || metL.indexOf('pendiente') >= 0) return;
-          if (String(h.notaAjuste || '').indexOf('[PILOTO') !== -1) return;
+          if (!metL || metL.indexOf('pendiente') >= 0) return;             // sin cobro real
+          if (String(h.notaAjuste || '').indexOf('[PILOTO') !== -1) return; // piloto
           const esProducto = metL === 'producto'
             || String(h.area || '').toLowerCase() === 'producto'
             || /^\s*🛍/.test(String(h.servicio || ''));
           totalFact += Number(h.precio) || 0;
           if (!esProducto) totalComm += Number(h.comision) || 0;
         });
-        _ownerMontoSet_('ownerTotalFact', '$' + totalFact.toFixed(2));
-        _ownerMontoSet_('ownerComm', '$' + totalComm.toFixed(2));
-        _ownerMontoSet_('ownerNeto', '$' + (totalFact - totalComm).toFixed(2));
-        document.getElementById('ownerTrend').textContent = totalFact > 0 ? '↑ En curso' : '—';
-      } else {
-        document.getElementById('ownerTrend').textContent = 'Datos no disponibles';
       }
-      document.getElementById('ownerTrend').textContent = histResult.success ? '↑ En curso' : 'Datos no disponibles';
+      _ownerMontoSet_('ownerTotalFact', '$' + totalFact.toFixed(0));
+      _ownerMontoSet_('ownerComm', '$' + totalComm.toFixed(0));
+      _ownerMontoSet_('ownerNeto', '$' + (totalFact - totalComm).toFixed(0));
+      document.getElementById('ownerTrend').textContent = totalFact > 0 ? '↑ En curso' : '—';
 
       // TOP — clientas que vienen más de 2 veces en el mes (frecuentes)
       apiGet('getClientasFrecuentes').then(r => {
@@ -4049,12 +4046,32 @@
       } else if (fichaCacheada) {
         loadFacialFichaQuick(clientKey, slot);
       } else {
-        console.warn('[FichaFacial] respuesta inválida para ' + clientCodigo, facRes);
+        _mostrarErrorFichaFacialStaff_(el, clientKey, clientCodigo, clientNombre, slot,
+          (facRes && (facRes.error || facRes.message)) || 'Respuesta inválida');
       }
     }).catch(function (err) {
       if (window._facialFichaLoadKey[slot] !== clientKey) return;
       if (fichaCacheada) loadFacialFichaQuick(clientKey, slot);
-      else console.warn('[FichaFacial] error leyendo ' + clientCodigo + ':', err);
+      else _mostrarErrorFichaFacialStaff_(el, clientKey, clientCodigo, clientNombre, slot,
+        (err && err.message) || 'Error de conexión');
+    });
+  }
+
+  function _mostrarErrorFichaFacialStaff_(el, clientKey, clientCodigo, clientNombre, slot, detalle) {
+    if (!el) return;
+    el.innerHTML = '<div style="padding:14px;text-align:center;color:var(--danger);">'
+      + '<div>Ficha facial no disponible.</div>'
+      + '<div data-ficha-error style="font-size:11px;margin-top:4px;color:var(--ink-faint);"></div>'
+      + '<button type="button" data-ficha-retry style="margin-top:8px;padding:7px 12px;border:1px solid var(--line);border-radius:999px;background:var(--bg-card);cursor:pointer;">Reintentar</button>'
+      + '</div>';
+    var detail = el.querySelector('[data-ficha-error]');
+    if (detail) detail.textContent = String(detalle || 'Error de lectura').slice(0, 120);
+    var retry = el.querySelector('[data-ficha-retry]');
+    if (retry) retry.addEventListener('click', function () {
+      if (retry.disabled) return;
+      retry.disabled = true;
+      retry.textContent = 'Cargando…';
+      _cargarFichaFacialStaff(clientKey, clientCodigo, clientNombre, slot);
     });
   }
 
