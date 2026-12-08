@@ -2409,6 +2409,7 @@
   }
 
   async function saveNewPestFicha() {
+    if (window._newPestFichaSaving) return;
     const clientKey = window._newPestClient;
     const slot = window._newPestSlot;
     const modelo = document.getElementById('npfModelo').value;
@@ -2436,25 +2437,27 @@
       };
     }
 
-    // Guardar en Google Sheets
-    try {
-      const btn = document.querySelector('#newPestFichaModal .btn-primary');
-      if (btn) { btn.disabled = true; btn.textContent = 'Guardando...'; }
+    const btn = document.querySelector('#newPestFichaModal .btn-primary');
+    window._newPestFichaSaving = true;
+    if (btn) { btn.disabled = true; btn.textContent = 'Guardando...'; }
 
+    // La memoria local solo cambia después de success confirmado.
+    try {
       const result = await apiPost('addFichaPestanas', {
         codigo: clientCodigo, nombre: clientNombre,
         modelo, diseno: diseno || '—', tallas: tallas || '—', obs
       });
 
-      if (btn) { btn.disabled = false; btn.textContent = 'Guardar nueva ficha'; }
-
       if (!result || !result.success) {
-        alert('Error al guardar ficha: ' + (result?.message || 'Error desconocido'));
+        alert('Error al guardar ficha: ' + ((result && (result.message || result.error)) || 'Error desconocido'));
         return;
       }
     } catch(e) {
-      alert('Error de conexión al guardar ficha');
+      alert('Error al guardar ficha: ' + (e.message || 'Error de conexión'));
       return;
+    } finally {
+      window._newPestFichaSaving = false;
+      if (btn) { btn.disabled = false; btn.textContent = 'Guardar nueva ficha'; }
     }
 
     // Actualizar memoria local
