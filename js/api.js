@@ -107,10 +107,26 @@
   //   401 → sin credenciales / sesión expirada / firma inválida
   //   403 → token revocado / acción fuera de scope / rol sin permiso
   let _authExpiredVisible = false;
-  function _interceptAuth(result, action) {
+  function _interceptAuth(result, action, requestSession) {
     if (!result || typeof result !== 'object') return result;
+    if (action === 'login' && result.success === true) {
+      _authExpiredVisible = false;
+      return result;
+    }
     const code = Number(result.code || 0);
     if (code !== 401 && code !== 403) return result;   // respuesta normal → pasar
+    // A response can arrive after logout/login. Never let an old session's
+    // 401 clear the session that is active now.
+    const currentSession = window._session || null;
+    if (requestSession !== currentSession) {
+      console.warn('[AUTH] stale response ignored', code, action);
+      return result;
+    }
+    // A valid session with a forbidden action must remain logged in.
+    if (code === 403) {
+      console.warn('[AUTH] forbidden action, session preserved', action);
+      return result;
+    }
     console.warn('[AUTH]', code, action, result.error);
     const es401 = code === 401;
     const titulo = es401 ? 'Sesión expirada' : 'Acceso no autorizado';
@@ -136,7 +152,7 @@
     // Redirigir al login directamente sin modal bloqueante
     window._session    = null;
     window.currentUser = null;
-    localStorage.removeItem('nx_session');
+    localStorage.removeItem('nexserv_session');
     if (typeof show === 'function') show('login');
   }
   function _authExpiredRelogin() {
@@ -214,6 +230,7 @@
   async function _apiGetReal(action, params) {
     const url = new URL(API_URL);
     const controller = new AbortController();
+    const requestSession = window._session || null;
     const timeout = setTimeout(() => controller.abort(), 18000);
     url.searchParams.set('action', action);
     // Cache-busting: agregar timestamp para evitar respuestas cacheadas
@@ -231,7 +248,7 @@
         throw new Error(`HTTP ${res.status}: ${res.statusText}`);
       }
       const data = await res.json();
-      return _interceptAuth(data, action);
+      return _interceptAuth(data, action, requestSession);
     } catch (err) {
       console.error('API Error:', err);
       return { error: err.message };
@@ -299,6 +316,7 @@
   // otra cosa la pasa explícita (login conserva sus opciones propias).
   async function _apiPostReal(action, data, { retries = 0, timeoutMs = 120000 } = {}) {
     if (!data) data = {};
+    const requestSession = window._session || null;
     data.action = action;
     data._t = Date.now();
     if (window._session) data.session = window._session;
@@ -318,7 +336,7 @@
         clearTimeout(timer);
         if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
         const result = await res.json();
-        return _interceptAuth(result, action);
+        return _interceptAuth(result, action, requestSession);
       } catch (err) {
         clearTimeout(timer);
         console.warn(`API intento ${attempt + 1} fallido (${action}):`, err.message);
