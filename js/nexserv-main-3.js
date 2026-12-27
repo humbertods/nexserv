@@ -3889,7 +3889,8 @@
     apiGet('getOwnerFinancialSummary').then(function (rw) {
       if (rw && rw.success && rw.week && rw.week.number && rw.week.label) {
         window._ownerSemanaActual = rw.week;
-        if (_wLbl) _wLbl.textContent = rw.week.label;
+        currentWeekClosed = rw.week.closed === true;
+        if (_wLbl) _wLbl.textContent = rw.week.label + (currentWeekClosed ? ' · Cerrada' : ' · Abierta');
         if (_wTot) _wTot.textContent = '$' + (Number(rw.week.facturado) || 0).toFixed(2);
         if (_wCom) _wCom.textContent = '$' + (Number(rw.week.comisiones) || 0).toFixed(2);
         if (_wNet) _wNet.textContent = '$' + (Number(rw.week.neto) || 0).toFixed(2);
@@ -3905,37 +3906,50 @@
     let staffData = PAY_STAFF;
     try {
       const result = await apiGet('getComisiones');
-      if (result.success && result.comisiones && result.comisiones.length > 0) {
+      if (!result || result.success !== true || !Array.isArray(result.comisiones)) {
+        list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--danger);">No se pudo cargar el saldo de la semana. Reintentá.</div>';
+        window._payStaffData = [];
+        return;
+      }
+      if (result.success && Array.isArray(result.comisiones)) {
         staffData = result.comisiones.map(c => ({
           name: c.chica,
           area: c.area,
           comm: c.porcentaje || '30%',
           generado: Number(c.comision) || 0,
           pagado: Number(c.pagado) || 0,
-          acumulado: Number(c.pendiente) || 0,
+          acumulado: Number(c.pendiente != null ? c.pendiente : c.comision) || 0,
           pendiente: Number(c.pendiente) || 0,
           servicios: Number(c.servicios) || 0,
           facturado: Number(c.facturado) || 0,
-          paid: c.semanaPagada === true,
+          paid: c.semanaPagada === true || c.paid === true,
           dias: Array.isArray(c.dias) ? c.dias : [],
           periodStart: String(c.periodStart || (window._ownerSemanaActual && window._ownerSemanaActual.start) || ''),
           periodEnd: String(c.periodEnd || (window._ownerSemanaActual && window._ownerSemanaActual.end) || ''),
           paymentKey: c.paymentKey || ('PAGO_COMISION|' + String(c.chica || '') + '|' + String(c.periodStart || '') + '|' + String(c.periodEnd || ''))
         }));
       }
-    } catch (err) { console.error('Error comisiones:', err); }
+      if (!staffData.length) staffData = PAY_STAFF.map(p => Object.assign({}, p));
+    } catch (err) {
+      console.error('Error comisiones:', err);
+      list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--danger);">No se pudo cargar el saldo de la semana. Reintentá.</div>';
+      window._payStaffData = [];
+      return;
+    }
 
     // Cargar historial de cierres semanales desde CierresSemana
     let histData = PAY_HISTORY;
     try {
-      const result2 = await apiGet('getCierresSemana');
+      const result2 = await apiGet('getCierresPagos');
       if (result2.success && result2.cierres && result2.cierres.length > 0) {
         // Agrupar por semana
         const weeks = {};
         result2.cierres.forEach(c => {
+          if (!String(c.semana || '').trim().match(/^Semana\s+\d+$/i)) return;
+          if (String(c.estadoPago || '').trim().toLowerCase() !== 'pagado') return;
           const key = String(c.semana || '');
           if (!weeks[key]) {
-            weeks[key] = { week: key, dates: (c.desde || '') + ' - ' + (c.hasta || ''), closed: c.fechaPago, total: 0, facturado: 0 };
+            weeks[key] = { week: key, dates: c.periodo || 'Período asociado por semana', closed: c.fechaCierre || '', total: 0, facturado: 0 };
           }
           weeks[key].total += Number(c.comision) || 0;
           weeks[key].facturado += Number(c.facturado) || 0;
@@ -3961,7 +3975,7 @@
             <div style="font-size: 22px; font-weight: 800; color: ${p.paid ? 'var(--success)' : 'var(--accent-deep)'}; letter-spacing: -0.03em;">$${p.acumulado.toFixed(2)}</div>
           </div>
         </div>
-        ${!p.paid && !currentWeekClosed ? `
+        ${!p.paid && !currentWeekClosed && Number(p.acumulado) > 0 ? `
           <div style="display: flex; gap: 8px; margin-top: 12px;">
             <button onclick="openPayIndividual(${i})" style="flex: 1; padding: 12px; background: var(--success); color: white; border: none; border-radius: var(--radius-pill); font-family: inherit; font-size: 13px; font-weight: 700; cursor: pointer;">💰 Pagar</button>
           </div>
@@ -4068,12 +4082,21 @@
     const semana = 'Semana ' + w.number;
     const periodo = String(w.label).replace(/^Semana\s+\d+\s*·\s*/, '');   // ej. "Sep 14–19"
 
+    let closeResponse;
     try {
-      await apiPost('cierreSemanal', {
+      closeResponse = await apiPost('cierreSemanal', {
         semana: semana,
         periodo: periodo
       });
-    } catch (err) { console.error(err); }
+    } catch (err) {
+      console.error(err);
+      alert('No se cerró la semana: ' + (err.message || 'error de conexión'));
+      return;
+    }
+    if (!closeResponse || closeResponse.success !== true) {
+      alert('No se cerró la semana: ' + ((closeResponse && (closeResponse.message || closeResponse.error)) || 'respuesta inválida'));
+      return;
+    }
 
     currentWeekClosed = true;
     closeModal();
